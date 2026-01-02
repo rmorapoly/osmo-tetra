@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.5)
 
+# Check if we should build libosmocore as external dependency
+option(BUILD_LIBOSMOCORE "Build libosmocore from source if not found" ON)
+
 project(osmo-tetra)
 
 set(MAJOR_VERSION 0)
@@ -11,6 +14,7 @@ set(VERSION ${VERSION_STRING})
 # Options
 option(BUILD_TOOLS "Build command-line tools" ON)
 option(BUILD_SHARED_LIBS "Build shared libraries" OFF)
+option(BUILD_LIBOSMOCORE "Build libosmocore from source if not found" ON)
 
 # Use C99 standard
 set(CMAKE_C_STANDARD 99)
@@ -162,6 +166,77 @@ else()
             set(OSMOCORE_FOUND TRUE)
             set(OSMOCORE_CFLAGS_OTHER "")
         endif()
+    endif()
+endif()
+
+# If not found and BUILD_LIBOSMOCORE is enabled, build it from source
+if(NOT OSMOCORE_FOUND AND BUILD_LIBOSMOCORE)
+    message(STATUS "libosmocore not found. Attempting to build from source...")
+    
+    if(WIN32 AND MSVC)
+        # On Windows with MSVC, libosmocore uses autotools which doesn't work with MSVC
+        # We need to use MSYS2/MinGW to build it, or the user needs to install it separately
+        message(WARNING "")
+        message(WARNING "================================================")
+        message(WARNING "libosmocore uses autotools and cannot be built")
+        message(WARNING "directly with MSVC. You have two options:")
+        message(WARNING "")
+        message(WARNING "Option 1: Install via MSYS2 (recommended)")
+        message(WARNING "  pacman -S mingw-w64-x86_64-libosmocore")
+        message(WARNING "  Then set: cmake .. -DOSMOCORE_DIR=C:/msys64/mingw64")
+        message(WARNING "")
+        message(WARNING "Option 2: Disable automatic build")
+        message(WARNING "  cmake .. -DBUILD_LIBOSMOCORE=OFF -DOSMOCORE_DIR=<path>")
+        message(WARNING "================================================")
+        message(WARNING "")
+        set(BUILD_LIBOSMOCORE OFF)
+    else()
+        # On Unix-like systems or MinGW, use autotools
+        include(ExternalProject)
+        
+        # Set up build directories
+        set(EXTERNAL_BUILD_DIR "${CMAKE_BINARY_DIR}/external")
+        set(LIBOSMOCORE_BUILD_DIR "${EXTERNAL_BUILD_DIR}/libosmocore")
+        set(LIBOSMOCORE_INSTALL_DIR "${CMAKE_BINARY_DIR}/libosmocore-install")
+        
+        # Build libosmocore using autotools
+        ExternalProject_Add(libosmocore
+            GIT_REPOSITORY https://gitea.osmocom.org/cellular-infrastructure/libosmocore.git
+            GIT_TAG master
+            PREFIX "${LIBOSMOCORE_BUILD_DIR}"
+            CONFIGURE_COMMAND <SOURCE_DIR>/configure
+                --prefix=<INSTALL_DIR>
+                --enable-shared
+                --disable-static
+                CC=${CMAKE_C_COMPILER}
+            BUILD_COMMAND ${CMAKE_MAKE_PROGRAM}
+            INSTALL_COMMAND ${CMAKE_MAKE_PROGRAM} install
+            BUILD_IN_SOURCE 0
+        )
+        
+        ExternalProject_Get_Property(libosmocore install_dir)
+        
+        if(WIN32)
+            # MinGW build
+            set(LIBOSMOCORE_LIBRARY "${install_dir}/lib/libosmocore.dll.a")
+            set(LIBOSMOCORE_DLL "${install_dir}/bin/libosmocore-2.dll")
+        else()
+            # Unix build
+            set(LIBOSMOCORE_LIBRARY "${install_dir}/lib/libosmocore.so")
+        endif()
+        
+        set(OSMOCORE_FOUND TRUE)
+        set(OSMOCORE_INCLUDE_DIR "${install_dir}/include" CACHE INTERNAL "")
+        set(OSMOCORE_LIBRARIES "${LIBOSMOCORE_LIBRARY}" CACHE INTERNAL "")
+        set(OSMOCORE_CFLAGS_OTHER "")
+        set(OSMOCORE_EXTERNAL ON CACHE INTERNAL "")
+        
+        message(STATUS "Will build libosmocore from source using autotools")
+        message(STATUS "  Install dir: ${install_dir}")
+        message(STATUS "  Library: ${OSMOCORE_LIBRARIES}")
+        
+        # Make osmo-tetra depend on libosmocore
+        set(OSMOCORE_DEPENDS libosmocore)
     endif()
 endif()
 
@@ -331,6 +406,9 @@ if(BUILD_TOOLS AND NOT WIN32)
     endif()
     if(OSMOCORE_CFLAGS_OTHER)
         target_compile_options(tetra-rx PRIVATE ${OSMOCORE_CFLAGS_OTHER})
+    endif()
+    if(OSMOCORE_EXTERNAL AND DEFINED OSMOCORE_DEPENDS)
+        add_dependencies(tetra-rx ${OSMOCORE_DEPENDS})
     endif()
     
     # conv_enc_test
