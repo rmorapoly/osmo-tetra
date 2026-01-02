@@ -29,14 +29,156 @@ else()
 endif()
 
 # Find dependencies
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(OSMOCORE REQUIRED libosmocore)
+# Check for vcpkg toolchain (should be set before project() but we check here too)
+if(WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+    if(EXISTS "C:/vcpkg/scripts/buildsystems/vcpkg.cmake")
+        set(CMAKE_TOOLCHAIN_FILE "C:/vcpkg/scripts/buildsystems/vcpkg.cmake" CACHE STRING "")
+        message(STATUS "Using vcpkg toolchain from C:/vcpkg")
+    elseif(DEFINED ENV{VCPKG_ROOT} AND EXISTS "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake")
+        set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" CACHE STRING "")
+        message(STATUS "Using vcpkg toolchain from $ENV{VCPKG_ROOT}")
+    endif()
+endif()
+
+if(WIN32)
+    # On Windows, try to find libosmocore
+    # First check vcpkg locations
+    set(VCPKG_ROOT "")
+    if(EXISTS "C:/vcpkg/installed")
+        set(VCPKG_ROOT "C:/vcpkg")
+        message(STATUS "Found vcpkg at C:/vcpkg")
+    elseif(DEFINED ENV{VCPKG_ROOT})
+        set(VCPKG_ROOT "$ENV{VCPKG_ROOT}")
+        message(STATUS "Found vcpkg at $ENV{VCPKG_ROOT}")
+    endif()
+    
+    if(VCPKG_ROOT)
+        message(STATUS "Searching for libosmocore in vcpkg...")
+        # Try x64-windows first (most common for MSVC)
+        find_path(OSMOCORE_INCLUDE_DIR
+            NAMES osmocom/core/utils.h
+            PATHS "${VCPKG_ROOT}/installed/x64-windows/include"
+                  "${VCPKG_ROOT}/installed/x86-windows/include"
+                  "${VCPKG_ROOT}/installed/x64-windows-static/include"
+                  "${VCPKG_ROOT}/installed/x86-windows-static/include"
+            NO_DEFAULT_PATH
+        )
+        
+        if(OSMOCORE_INCLUDE_DIR)
+            message(STATUS "Found libosmocore include: ${OSMOCORE_INCLUDE_DIR}")
+        else()
+            message(STATUS "libosmocore include not found in vcpkg")
+        endif()
+        
+        find_library(OSMOCORE_LIBRARIES
+            NAMES osmocore libosmocore
+            PATHS "${VCPKG_ROOT}/installed/x64-windows/lib"
+                  "${VCPKG_ROOT}/installed/x86-windows/lib"
+                  "${VCPKG_ROOT}/installed/x64-windows-static/lib"
+                  "${VCPKG_ROOT}/installed/x86-windows-static/lib"
+            NO_DEFAULT_PATH
+        )
+        
+        if(OSMOCORE_LIBRARIES)
+            message(STATUS "Found libosmocore library: ${OSMOCORE_LIBRARIES}")
+        else()
+            message(STATUS "libosmocore library not found in vcpkg")
+        endif()
+    endif()
+    
+    # If not found in vcpkg, try other common locations
+    if(NOT OSMOCORE_INCLUDE_DIR)
+        message(STATUS "Searching for libosmocore in other locations...")
+        find_path(OSMOCORE_INCLUDE_DIR
+            NAMES osmocom/core/utils.h
+            HINTS ${OSMOCORE_DIR}/include
+                  ${OSMOCORE_DIR}
+            PATHS "C:/msys64/mingw64/include"
+                  "C:/msys64/usr/include"
+        )
+    endif()
+    
+    if(NOT OSMOCORE_LIBRARIES)
+        find_library(OSMOCORE_LIBRARIES
+            NAMES osmocore libosmocore
+            HINTS ${OSMOCORE_DIR}/lib
+                  ${OSMOCORE_DIR}
+            PATHS "C:/msys64/mingw64/lib"
+                  "C:/msys64/usr/lib"
+        )
+    endif()
+    
+    if(OSMOCORE_INCLUDE_DIR AND OSMOCORE_LIBRARIES)
+        set(OSMOCORE_FOUND TRUE)
+        set(OSMOCORE_CFLAGS_OTHER "")
+        message(STATUS "Found libosmocore: ${OSMOCORE_INCLUDE_DIR}, ${OSMOCORE_LIBRARIES}")
+    else()
+        set(OSMOCORE_FOUND FALSE)
+        message(WARNING "")
+        message(WARNING "================================================")
+        message(WARNING "libosmocore is required but not found!")
+        message(WARNING "================================================")
+        message(WARNING "")
+        message(STATUS "Options to get libosmocore:")
+        message(STATUS "")
+        message(STATUS "Option 1: Install via MSYS2 (recommended for Windows)")
+        message(STATUS "  pacman -S mingw-w64-x86_64-libosmocore")
+        message(STATUS "  Then set: cmake .. -DOSMOCORE_DIR=C:/msys64/mingw64")
+        message(STATUS "")
+        message(STATUS "Option 2: Build from source")
+        message(STATUS "  git clone https://gitea.osmocom.org/cellular-infrastructure/libosmocore.git")
+        message(STATUS "  Build and install, then set OSMOCORE_DIR")
+        message(STATUS "")
+        message(STATUS "Option 3: Point to existing installation")
+        message(STATUS "  cmake .. -DOSMOCORE_DIR=C:/path/to/libosmocore")
+        message(STATUS "")
+        if(VCPKG_ROOT)
+            message(STATUS "Note: libosmocore is NOT available in vcpkg")
+            message(STATUS "Checked vcpkg at: ${VCPKG_ROOT}")
+        endif()
+        message(STATUS "")
+    endif()
+else()
+    # On Unix-like systems, use pkg-config
+    find_package(PkgConfig)
+    if(PKG_CONFIG_FOUND)
+        pkg_check_modules(OSMOCORE libosmocore)
+        if(NOT OSMOCORE_FOUND)
+            message(WARNING "libosmocore not found via pkg-config. You may need to install libosmocore-dev")
+        endif()
+    else()
+        message(WARNING "PkgConfig not found. Trying manual search for libosmocore...")
+        find_path(OSMOCORE_INCLUDE_DIR
+            NAMES osmocom/core/utils.h
+            PATHS /usr/include
+                  /usr/local/include
+        )
+        find_library(OSMOCORE_LIBRARIES
+            NAMES osmocore
+            PATHS /usr/lib
+                  /usr/local/lib
+        )
+        if(OSMOCORE_INCLUDE_DIR AND OSMOCORE_LIBRARIES)
+            set(OSMOCORE_FOUND TRUE)
+            set(OSMOCORE_CFLAGS_OTHER "")
+        endif()
+    endif()
+endif()
+
+if(NOT OSMOCORE_FOUND)
+    message(FATAL_ERROR "libosmocore is required but not found. Please install libosmocore or set OSMOCORE_DIR.")
+endif()
 
 # Include directories
 include_directories(
     ${CMAKE_SOURCE_DIR}/src
-    ${OSMOCORE_INCLUDE_DIRS}
 )
+
+if(OSMOCORE_INCLUDE_DIRS)
+    include_directories(${OSMOCORE_INCLUDE_DIRS})
+elseif(OSMOCORE_INCLUDE_DIR)
+    include_directories(${OSMOCORE_INCLUDE_DIR})
+endif()
 
 # Source files for PHY library
 set(TETRA_PHY_SOURCES
@@ -138,8 +280,12 @@ target_include_directories(osmo-tetra-mac PUBLIC
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src>
     $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(osmo-tetra-mac PRIVATE ${OSMOCORE_LIBRARIES})
-target_compile_options(osmo-tetra-mac PRIVATE ${OSMOCORE_CFLAGS_OTHER})
+if(OSMOCORE_LIBRARIES)
+    target_link_libraries(osmo-tetra-mac PRIVATE ${OSMOCORE_LIBRARIES})
+endif()
+if(OSMOCORE_CFLAGS_OTHER)
+    target_compile_options(osmo-tetra-mac PRIVATE ${OSMOCORE_CFLAGS_OTHER})
+endif()
 set_target_properties(osmo-tetra-mac PROPERTIES
     VERSION ${VERSION}
     SOVERSION ${MAJOR_VERSION}
@@ -179,9 +325,13 @@ if(BUILD_TOOLS AND NOT WIN32)
         osmo-tetra-phy 
         osmo-tetra-mac 
         osmo-tetra-crypto
-        ${OSMOCORE_LIBRARIES}
     )
-    target_compile_options(tetra-rx PRIVATE ${OSMOCORE_CFLAGS_OTHER})
+    if(OSMOCORE_LIBRARIES)
+        target_link_libraries(tetra-rx PRIVATE ${OSMOCORE_LIBRARIES})
+    endif()
+    if(OSMOCORE_CFLAGS_OTHER)
+        target_compile_options(tetra-rx PRIVATE ${OSMOCORE_CFLAGS_OTHER})
+    endif()
     
     # conv_enc_test
     add_executable(conv_enc_test src/conv_enc_test.c src/testpdu.c)
